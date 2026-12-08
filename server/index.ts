@@ -31,6 +31,12 @@ const SOCKET_DIR = process.env.ACDE_APP_SOCKETS || ''
 const LOGS = join(DATA_DIR, 'logs')
 const AFFINE_DIR = join(DATA_DIR, 'affine')
 const PG_DIR = join(DATA_DIR, 'postgres')
+/** The bundled PostgreSQL binaries carry the build machine's RUNPATH (/home/user/affine-build/pgsql16/lib),
+ *  so point the loader at the unpacked postgres/lib on every machine. */
+const pgEnv = () => ({
+  ...process.env,
+  LD_LIBRARY_PATH: [join(PG_DIR, 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':'),
+})
 const PG_DATA = join(DATA_DIR, 'pgdata')
 const REDIS_DIR = join(DATA_DIR, 'redis')
 const STATE_PATH = join(DATA_DIR, 'state.json')
@@ -311,6 +317,7 @@ async function startPostgres(): Promise<number> {
     const result = await run(initdb, ['-D', PG_DATA, '-U', 'affine', '--auth=trust', '-E', 'UTF8', '--locale=C'], {
       log: 'initdb.log',
       timeout: 180000,
+      env: pgEnv(),
     })
     if (result.code !== 0) throw new Error('initdb 失败，详见 logs/initdb.log')
   }
@@ -336,7 +343,7 @@ async function startPostgres(): Promise<number> {
       '-c',
       'synchronous_commit=off',
     ],
-    { stdout: out.fd, stderr: out.fd, env: process.env as Record<string, string> },
+    { stdout: out.fd, stderr: out.fd, env: pgEnv() as Record<string, string> },
   )
   await waitForPort(port, 30000, 'PostgreSQL')
   await waitForPostgres(port)
@@ -373,6 +380,7 @@ async function waitForPostgres(port: number) {
     const probe = Bun.spawn([isReady, '-q', '-h', '127.0.0.1', '-p', String(port), '-U', 'affine'], {
       stdout: 'ignore',
       stderr: 'ignore',
+      env: pgEnv() as Record<string, string>,
     })
     if ((await probe.exited) === 0) return
     await Bun.sleep(200)
@@ -386,6 +394,7 @@ async function ensureDatabase(port: number) {
   const result = await run(join(PG_DIR, 'bin', 'createdb'), ['-h', '127.0.0.1', '-p', String(port), '-U', 'affine', 'affine'], {
     log: 'createdb.log',
     timeout: 30000,
+    env: pgEnv(),
   })
   if (result.code !== 0 && !/already exists/i.test(result.output)) {
     log(`createdb exited ${result.code}: ${result.output.slice(-300)}`)
