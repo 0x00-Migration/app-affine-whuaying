@@ -1,6 +1,6 @@
 // A small streaming tar reader: enough of ustar + pax + GNU long names to unpack the
 // runtime archives that ship in runtime/ (written by scripts/build-runtime.sh).
-import { chmodSync, copyFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 type Sink = { write(chunk: Uint8Array): number | Promise<number>; end(): void | Promise<void> }
@@ -183,11 +183,15 @@ export async function untarGz(parts: string[], destDir: string, onProgress?: Ext
       const link = paxLink ?? cstr(header, 157, 100)
       paxLink = null
       if (link) {
-        const source = join(destDir, link)
         mkdirSync(dirname(target), { recursive: true })
-        if (existsSync(source)) {
-          if (type === '2') symlinkSync(link, target)
-          else copyFileSync(source, target)
+        if (type === '2') {
+          // A symlink's target is relative to the link's own directory (libpq.so.5 -> libpq.so.5.16) and may be
+          // unpacked later, so create it as recorded instead of checking it against the archive root.
+          rmSync(target, { force: true })
+          symlinkSync(link, target)
+        } else {
+          const source = join(destDir, link)
+          if (existsSync(source)) copyFileSync(source, target)
         }
       }
       await skipBytes(size + padding)
